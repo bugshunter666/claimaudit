@@ -1,5 +1,7 @@
 # claimaudit
 
+[![ci](https://github.com/bugshunter666/claimaudit/actions/workflows/ci.yml/badge.svg)](https://github.com/bugshunter666/claimaudit/actions/workflows/ci.yml)
+
 Audit the checkable claims in a document before you publish it: links, repository
 paths, contract addresses and transaction hashes. It tells you which ones point at
 something that exists, and which do not.
