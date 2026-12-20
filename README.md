@@ -6,7 +6,7 @@ Audit the checkable claims in a document before you publish it: links, repositor
 paths, contract addresses and transaction hashes. It tells you which ones point at
 something that exists, and which do not.
 
-`pip install git+https://github.com/bugshunter666/claimaudit.git`
+`pipx install git+https://github.com/bugshunter666/claimaudit.git`
 
 ## Why
 
