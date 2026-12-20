@@ -39,8 +39,12 @@ class Handler(BaseHTTPRequestHandler):
             self._send(302, headers={"Location": "/ok"})
         elif self.path == "/nohead":
             self._send(405)
+        elif self.path == "/nohead-limited":
+            self._send(405)
         elif self.path == "/limited":
             self._send(429)
+        elif self.path == "/badrequest":
+            self._send(400)
         else:
             self._send(404)
 
@@ -49,12 +53,16 @@ class Handler(BaseHTTPRequestHandler):
             self._send(200, PAGE.encode())
         elif self.path == "/nohead":
             self._send(200, PAGE.encode())
+        elif self.path == "/nohead-limited":
+            self._send(429)
         elif self.path == "/soft404":
             self._send(200, SOFT_404.encode())
         elif self.path == "/missing":
             self._send(404, b"gone")
         elif self.path == "/limited":
             self._send(429)
+        elif self.path == "/badrequest":
+            self._send(400, b"bad")
         else:
             self._send(404)
 
@@ -308,3 +316,65 @@ class CliTests(ServerMixin):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class StatusEdges(ServerMixin):
+    """The status boundaries, and which error is which.
+
+    Mutation testing found these unguarded: a 400 was never requested, a 404 was
+    never reached with an expectation set, and a 429 on the GET that follows a
+    refused HEAD was never produced. Each of those turns one answer into another:
+    a client error into a success, or a missing page into a rate limit.
+    """
+
+    def test_400_is_a_failure_not_a_success(self):
+        status, detail = claimaudit.check_link(self.base + "/badrequest", timeout=5)
+        self.assertEqual(status, claimaudit.FAILED)
+        self.assertEqual(detail, "HTTP 400")
+
+    def test_400_with_an_expectation_is_a_failure(self):
+        status, detail = claimaudit.check_link(self.base + "/badrequest", timeout=5, expect="x")
+        self.assertEqual(status, claimaudit.FAILED)
+        self.assertEqual(detail, "HTTP 400")
+
+    def test_404_with_an_expectation_is_a_failure_not_a_rate_limit(self):
+        status, detail = claimaudit.check_link(self.base + "/missing", timeout=5, expect="x")
+        self.assertEqual(status, claimaudit.FAILED)
+        self.assertEqual(detail, "HTTP 404")
+
+    def test_429_after_a_refused_head_is_a_rate_limit(self):
+        with self.assertRaises(claimaudit.RateLimited):
+            claimaudit.check_link(self.base + "/nohead-limited", timeout=5)
+
+    def test_a_page_that_did_not_redirect_says_nothing_about_a_redirect(self):
+        status, detail = claimaudit.check_link(self.base + "/ok", timeout=5, expect="release notes")
+        self.assertEqual(status, claimaudit.OK)
+        self.assertNotIn("after redirect", detail)
+
+
+class DispatchTests(unittest.TestCase):
+    """An address claim must reach the chain checker, and a transaction hash the
+    transaction checker. Mutation testing found this dispatch unguarded: the CLI
+    tests never ran a document that held an address or a hash."""
+
+    def _run(self, body):
+        import tempfile
+        handle = tempfile.NamedTemporaryFile("w", suffix=".md", delete=False, encoding="utf-8")
+        handle.write(body)
+        handle.close()
+        self.addCleanup(os.unlink, handle.name)
+        return handle.name
+
+    def test_an_address_claim_goes_to_the_chain_checker(self):
+        from unittest import mock
+        path = self._run("Contract: 0x" + "1" * 40 + "\n")
+        with mock.patch.object(claimaudit, "check_address", return_value=(claimaudit.OK, "code")) as address:
+            claimaudit.run([path], root=".", rpc="http://rpc", timeout=5, delay=0)
+        self.assertTrue(address.called)
+
+    def test_a_tx_claim_goes_to_the_transaction_checker(self):
+        from unittest import mock
+        path = self._run("Deploy: 0x" + "2" * 64 + "\n")
+        with mock.patch.object(claimaudit, "check_tx", return_value=(claimaudit.OK, "mined")) as tx:
+            claimaudit.run([path], root=".", rpc="http://rpc", timeout=5, delay=0)
+        self.assertTrue(tx.called)
